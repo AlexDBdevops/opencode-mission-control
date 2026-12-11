@@ -1,0 +1,264 @@
+// Consola de control: una vista por encima de todo (/control o <leader>p) con todas las
+// sesiones, la salud de los modelos y el registro de fallos y cambios automáticos.
+// Además, una línea de resumen al pie del prompt y de la portada.
+import { Plugin } from "@opencode/plugin/tui"
+import { createSignal, Show } from "solid-js"
+import { type Health, type LogEvent, fmtDuration, readEvents, readHealth, splitKey, writeHealth, appendEvent } from "./shared"
+
+const REFRESH_MS = 2000
+const IDLE_WINDOW_MS = 3 * 60 * 60_000
+
+const short = (text: string | undefined, max = 48) => {
+  const value = text ?? "(sin título)"
+  return value.length > max ? `${value.slice(0, max - 1)}…` : value
+}
+
+const ago = (at: number | undefined) => (at ? `hace ${fmtDuration(Date.now() - at)}` : "")
+
+const clock = (at: number) => new Date(at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })
+
+const modelName = (model: { providerID: string; id: string } | undefined) => (model ? `${model.providerID}/${model.id}` : "—")
+
+const KIND_LABEL: Record<string, string> = {
+  quota: "cuota agotada",
+  rate: "límite de ritmo",
+  overloaded: "saturado",
+  auth: "credenciales",
+  context: "contexto lleno",
+  provider: "error del proveedor",
+  other: "otro",
+}
+
+export default Plugin.define({
+  id: "mission-control",
+  setup(context) {
+    const [health, setHealth] = createSignal<Health>(readHealth())
+    const [events, setEvents] = createSignal<LogEvent[]>(readEvents(30))
+
+    const refresh = () => {
+      setHealth(readHealth())
+      setEvents(readEvents(30))
+    }
+    const timer = setInterval(refresh, REFRESH_MS)
+
+    const sessions = () => context.data.session.list() as any[]
+    const statusOf = (id: string) => String(context.data.session.status(id) ?? "idle")
+
+    const downModels = () => {
+      const now = Date.now()
+      return Object.entries(health())
+        .filter(([, entry]) => entry.downUntil > now)
+        .sort((a, b) => a[1].downUntil - b[1].downUntil)
+    }
+
+    const goTo = (sessionID: string) => {
+      if (context.ui.tabs.enabled()) context.ui.tabs.focus(sessionID)
+      else context.ui.router.navigate({ type: "session", sessionID })
+    }
+
+    const revive = (key: string) => {
+      const current = readHealth()
+      delete current[key]
+      writeHealth(current)
+      appendEvent({ at: Date.now(), type: "manual", model: key, message: "rehabilitado a mano desde la consola" })
+      refresh()
+      context.ui.toast.show({ message: `${key} vuelve a estar disponible`, variant: "success" })
+    }
+
+    const switchModel = async (sessionID: string) => {
+      const models = (context.data.location.model.list(context.location ?? context.data.location.default()) ?? []) as any[]
+      const now = Date.now()
+      const picked = await context.ui.dialog.select({
+        title: "Cambiar el modelo de la sesión",
+        options: models.map((model) => {
+          const key = `${model.providerID}/${model.id}`
+          const entry = health()[key]
+          const down = entry && entry.downUntil > now
+          return {
+            title: key,
+            value: key,
+            description: down ? `caído (${KIND_LABEL[entry.kind]}) ${fmtDuration(entry.downUntil - now)} más` : model.name,
+            category: down ? "Caídos" : key.endsWith(":free") || key.includes("-free") ? "Gratis" : key.startsWith("ollama/") ? "Local" : "Disponibles",
+          }
+        }),
+      })
+      if (!picked) return
+      try {
+        await (context.client as any).session.switchModel({ sessionID, model: splitKey(picked) })
+        appendEvent({ at: Date.now(), type: "manual", sessionID, to: picked, message: "modelo cambiado a mano desde la consola" })
+        context.ui.toast.show({ message: `Sesión pasada a ${picked}`, variant: "success" })
+      } catch (cause) {
+        context.ui.toast.show({ message: `No se pudo cambiar: ${String(cause).slice(0, 120)}`, variant: "error" })
+      }
+    }
+
+    // --- La consola ---
+    const openConsole = async (): Promise<void> => {
+      refresh()
+      const now = Date.now()
+      const all = sessions()
+      const running = all.filter((item) => statusOf(item.id) === "running")
+      const failed = all.filter(
+        (item) => statusOf(item.id) !== "running" && item.outcome === "failed" && now - (item.time?.updated ?? 0) < IDLE_WINDOW_MS,
+      )
+      const idle = all
+        .filter(
+          (item) =>
+            statusOf(item.id) !== "running" && item.outcome !== "failed" && now - (item.time?.updated ?? 0) < IDLE_WINDOW_MS,
+        )
+        .sort((a, b) => (b.time?.updated ?? 0) - (a.time?.updated ?? 0))
+        .slice(0, 12)
+
+      const sessionOption = (item: any, category: string) => {
+        const cost = context.data.session.cost(item.id)
+        return {
+          title: short(item.title),
+          value: `s:${item.id}`,
+          description: [item.agent ?? "", modelName(item.model), typeof cost === "number" ? `${cost.toFixed(3)} $` : "", ago(item.time?.updated)]
+            .filter(Boolean)
+            .join(" · "),
+          category,
+        }
+      }
+
+      const options = [
+        ...running.map((item) => sessionOption(item, `▶ Trabajando (${running.length})`)),
+        ...failed.map((item) => sessionOption(item, `✖ Terminaron con error (${failed.length})`)),
+        ...downModels().map(([key, entry]) => ({
+          title: key,
+          value: `m:${key}`,
+          description: `${KIND_LABEL[entry.kind] ?? entry.kind} · vuelve en ${fmtDuration(entry.downUntil - now)} · ${entry.failures} fallos · Enter = rehabilitar`,
+          category: "⚠ Modelos aparcados",
+        })),
+        ...events()
+          .slice(0, 15)
+          .map((event, index) => ({
+            title: `${clock(event.at)} ${event.type === "fallback" ? `${event.model} → ${event.to}` : `${event.type} ${event.model ?? event.to ?? ""}`}`,
+            value: `e:${index}`,
+            description: `${event.kind ? KIND_LABEL[event.kind] + " · " : ""}${short(event.message, 90)}`,
+            category: "☰ Registro (fallos y cambios automáticos)",
+          })),
+        ...idle.map((item) => sessionOption(item, `· En reposo, últimas 3 h (${idle.length})`)),
+      ]
+
+      if (options.length === 0) {
+        await context.ui.dialog.alert({ title: "Consola de control", message: "No hay sesiones recientes ni incidencias. Todo tranquilo." })
+        return
+      }
+
+      const reopen = () => {
+        context.ui.dialog.clear()
+        setTimeout(() => void openConsole(), 0)
+      }
+
+      const value = await context.ui.dialog.select({
+        title: `Consola de control · ${running.length} trabajando · ${failed.length} con error · ${downModels().length} modelos aparcados`,
+        options,
+        actions: [
+          {
+            bind: "ctrl+o",
+            title: "Cambiar modelo",
+            onTrigger: (selected: string) => {
+              if (!selected?.startsWith("s:")) return
+              context.ui.dialog.clear()
+              void switchModel(selected.slice(2))
+            },
+          },
+          { bind: "ctrl+r", title: "Refrescar", side: "right", selection: "none", onTrigger: reopen },
+        ],
+      })
+      if (!value) return
+      const [type, rest] = [value.slice(0, 1), value.slice(2)]
+      if (type === "s") return goTo(rest)
+      if (type === "m") {
+        const ok = await context.ui.dialog.confirm({
+          title: "Rehabilitar modelo",
+          message: `¿Quitar ${rest} de la lista de aparcados? El fallback podrá volver a elegirlo.`,
+          label: { confirm: "Rehabilitar", cancel: "Cancelar" },
+        })
+        if (ok) revive(rest)
+        return
+      }
+      if (type === "e") {
+        const event = events()[Number(rest)]
+        if (event?.sessionID) goTo(event.sessionID)
+      }
+    }
+
+    // --- Resumen de una línea ---
+    const Summary = () => {
+      const text = () => {
+        refreshTick()
+        const running = sessions().filter((item) => statusOf(item.id) === "running").length
+        const down = downModels()
+        const last = events()[0]
+        const parts: string[] = []
+        if (running > 0) parts.push(`${running} en marcha`)
+        if (down.length > 0) parts.push(`aparcados: ${down.map(([key]) => key.split("/").pop()).join(", ")}`)
+        if (last?.type === "fallback" && Date.now() - last.at < 15 * 60_000) parts.push(`último cambio ${last.model?.split("/").pop()} → ${last.to?.split("/").pop()}`)
+        return parts.length ? `◆ ${parts.join(" · ")}` : ""
+      }
+      return (
+        <Show when={text()}>
+          <text fg={context.theme.text.base}>{text()}</text>
+        </Show>
+      )
+    }
+    const [refreshTick, setRefreshTick] = createSignal(0)
+    const summaryTimer = setInterval(() => setRefreshTick((n) => (n + 1) % 1_000_000), REFRESH_MS)
+
+    // Aviso cuando el servidor hace un cambio automático.
+    let lastSeen = events()[0]?.at ?? 0
+    const notifyTimer = setInterval(() => {
+      const fresh = events().filter(
+        (event) => event.at > lastSeen && (event.type === "fallback" || event.type === "fallback-skipped" || event.type === "blocked"),
+      )
+      if (fresh.length === 0) return
+      lastSeen = Math.max(...fresh.map((event) => event.at))
+      for (const event of fresh.reverse()) {
+        context.ui.toast.show({
+          title:
+            event.type === "fallback"
+              ? "Cambio automático de modelo"
+              : event.type === "blocked"
+                ? "Tope de sesiones en marcha"
+                : "Modelo en límite: sesión parada",
+          message: event.type === "fallback" ? `${event.model} → ${event.to} (${KIND_LABEL[event.kind ?? "other"]})` : (event.message ?? ""),
+          variant: event.type === "fallback" ? "info" : "error",
+          duration: 6000,
+        })
+      }
+    }, REFRESH_MS)
+
+    const disposers = [
+      context.ui.slot({ append: "prompt.footer.status", render: () => <Summary /> }),
+      context.ui.slot({ append: "home.footer.status", render: () => <Summary /> }),
+    ]
+
+    context.keymap.layer(() => ({
+      mode: "global",
+      priority: 10,
+      commands: [
+        {
+          id: "mission-control.open",
+          title: "Consola de control: sesiones, modelos y fallos",
+          description: "Vista general de todo lo que está en marcha",
+          group: "Control",
+          bind: "<leader>p",
+          palette: true,
+          slash: { name: "control", aliases: ["consola"] },
+          enabled: () => true,
+          run: () => void openConsole(),
+        },
+      ],
+      bindings: ["mission-control.open"],
+    }))
+
+    return () => {
+      clearInterval(timer)
+      clearInterval(summaryTimer)
+      clearInterval(notifyTimer)
+      for (const dispose of disposers) dispose()
+    }
+  },
+})
