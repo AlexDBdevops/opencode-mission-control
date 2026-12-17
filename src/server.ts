@@ -50,7 +50,7 @@ const DEFAULT_CHAINS: Record<string, ModelKey[]> = {
     "opencode/deepseek-v4.1-flash-free",
     "openrouter/google/gemma-4-31b-it:free",
     "openrouter/nvidia/nemotron-3.5-lightning:free",
-    "google/gemini-flash-lite-latest",
+    "claude-agent/haiku",
     "google/gemini-flash-latest",
     "ollama/local-model",
     "ollama/local-model-alt",
@@ -59,7 +59,7 @@ const DEFAULT_CHAINS: Record<string, ModelKey[]> = {
   claude: [
     "claude-agent/sonnet",
     "google/gemini-flash-latest",
-    "google/gemini-flash-lite-latest",
+    "claude-agent/haiku",
     "opencode/deepseek-v4.1-flash-free",
     "openrouter/google/gemma-4-31b-it:free",
     "ollama/local-model",
