@@ -127,3 +127,9 @@ required. Reload the plugin with `/reload` after changing the source.
 ## License
 
 MIT
+
+## Related project
+
+For TUI activity indicators, elapsed time, terminal-title status, and optional
+completion notifications, see
+[OpenCode Work Indicator](https://github.com/AlexDBdevops/opencode-work-indicator).
