@@ -7,6 +7,26 @@ import { type Health, type LogEvent, fmtDuration, readEvents, readHealth, splitK
 
 const REFRESH_MS = 2000
 const IDLE_WINDOW_MS = 3 * 60 * 60_000
+const TOAST_SCAN_MS = 500
+
+// Los avisos de OpenCode no exponen dismiss() al plugin: se localiza la caja del
+// aviso en el renderer y se pulsa su manejador de ratón, que avanza la cola.
+const collectToasts = (node: any, found: any[] = []): any[] => {
+  if (!node || node._isDestroyed) return found
+  if (node.zIndex === 2600 && node.top === 1 && node.right === 2) {
+    found.push(node)
+  }
+  const children = typeof node.getChildren === "function" ? node.getChildren() : []
+  for (const child of children) collectToasts(child, found)
+  return found
+}
+
+const toastText = (node: any): string => {
+  if (!node || node._isDestroyed) return ""
+  const own = typeof node.plainText === "string" ? node.plainText : ""
+  const children = typeof node.getChildren === "function" ? node.getChildren() : []
+  return [own, ...children.map(toastText)].join(" ")
+}
 
 const short = (text: string | undefined, max = 48) => {
   const value = text ?? "(sin título)"
@@ -34,12 +54,46 @@ export default Plugin.define({
   setup(context) {
     const [health, setHealth] = createSignal<Health>(readHealth())
     const [events, setEvents] = createSignal<LogEvent[]>(readEvents(30))
+    const [hasToasts, setHasToasts] = createSignal(false)
 
     const refresh = () => {
       setHealth(readHealth())
       setEvents(readEvents(30))
     }
     const timer = setInterval(refresh, REFRESH_MS)
+
+    const scanToasts = () => {
+      const count = collectToasts((context.renderer as any)?.root).length
+      setHasToasts(count > 0)
+      return count
+    }
+    const clearAllToasts = async () => {
+      for (let i = 0; i < 60; i++) {
+        const toast = collectToasts((context.renderer as any)?.root)[0]
+        if (!toast) break
+        // Un aviso con acción ("› Open") abriría una sesión al pulsarlo; mejor dejarlo caducar.
+        if (toastText(toast).includes("›")) break
+        const event = {
+          type: "up",
+          button: 0,
+          x: 0,
+          y: 0,
+          modifiers: { shift: false, alt: false, ctrl: false },
+          target: toast,
+          currentTarget: toast,
+          propagationStopped: true,
+          defaultPrevented: false,
+          stopPropagation() {},
+          preventDefault() {},
+        }
+        if (typeof toast.processMouseEvent === "function") toast.processMouseEvent(event)
+        else toast._mouseListeners?.up?.call(toast, event)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+      scanToasts()
+      ;(context.renderer as any)?.requestRender?.()
+    }
+    const toastScanTimer = setInterval(scanToasts, TOAST_SCAN_MS)
 
     const sessions = () => context.data.session.list() as any[]
     const statusOf = (id: string) => String(context.data.session.status(id) ?? "idle")
@@ -165,6 +219,7 @@ export default Plugin.define({
             },
           },
           { bind: "ctrl+r", title: "Refrescar", side: "right", selection: "none", onTrigger: reopen },
+          { bind: "ctrl+x", title: "Limpiar avisos", side: "right", selection: "none", onTrigger: () => void clearAllToasts() },
         ],
       })
       if (!value) return
@@ -199,8 +254,22 @@ export default Plugin.define({
         return parts.length ? `◆ ${parts.join(" · ")}` : ""
       }
       return (
-        <Show when={text()}>
-          <text fg={context.theme.text.base}>{text()}</text>
+        <Show when={text() || hasToasts()}>
+          <box flexDirection="row" gap={1}>
+            <Show when={text()}>
+              <text fg={context.theme.text.base}>{text()}</text>
+            </Show>
+            <Show when={hasToasts()}>
+              <box
+                onMouseUp={(event) => {
+                  event.stopPropagation()
+                  void clearAllToasts()
+                }}
+              >
+                <text fg={context.theme.text.base}>✕ borrar avisos</text>
+              </box>
+            </Show>
+          </box>
         </Show>
       )
     }
@@ -258,6 +327,7 @@ export default Plugin.define({
       clearInterval(timer)
       clearInterval(summaryTimer)
       clearInterval(notifyTimer)
+      clearInterval(toastScanTimer)
       for (const dispose of disposers) dispose()
     }
   },

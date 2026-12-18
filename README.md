@@ -26,7 +26,9 @@ It also ships a small TUI console to see every session and every parked model.
 - **Optional session guard.** A cap on how many main sessions may run at the same time
   (disabled by default).
 - **TUI console.** `/control` (or `<leader>p`) lists running, failed, parked and idle
-  sessions; `Ctrl+O` changes a session's model by hand.
+  sessions; `Ctrl+O` changes a session's model by hand and `Ctrl+X` clears all current
+  TUI toast notifications. A clickable **✕ borrar avisos** control also appears in the
+  prompt/home footer while any toast is visible.
 
 ## Install
 
