@@ -248,9 +248,11 @@ export default Plugin.define({
         const down = downModels()
         const last = events()[0]
         const parts: string[] = []
+        // Una sola línea corta: los nombres de los modelos aparcados y el detalle de cada cambio
+        // están en /control y en el aviso del cambio; aquí solo cuántos.
         if (running > 0) parts.push(`${running} en marcha`)
-        if (down.length > 0) parts.push(`aparcados: ${down.map(([key]) => key.split("/").pop()).join(", ")}`)
-        if (last?.type === "fallback" && Date.now() - last.at < 15 * 60_000) parts.push(`último cambio ${last.model?.split("/").pop()} → ${last.to?.split("/").pop()}`)
+        if (down.length > 0) parts.push(`${down.length} ${down.length === 1 ? "modelo aparcado" : "modelos aparcados"}`)
+        if (last?.type === "fallback" && Date.now() - last.at < 15 * 60_000) parts.push(`→ ${last.to?.split("/").pop()}`)
         return parts.length ? `◆ ${parts.join(" · ")}` : ""
       }
       return (
