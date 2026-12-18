@@ -244,15 +244,11 @@ export default Plugin.define({
     const Summary = () => {
       const text = () => {
         refreshTick()
-        const running = sessions().filter((item) => statusOf(item.id) === "running").length
         const down = downModels()
-        const last = events()[0]
         const parts: string[] = []
-        // Una sola línea corta: los nombres de los modelos aparcados y el detalle de cada cambio
-        // están en /control y en el aviso del cambio; aquí solo cuántos.
-        if (running > 0) parts.push(`${running} en marcha`)
+        // Una sola línea corta. Cuántas sesiones trabajan ya lo dice work-indicator, y cada cambio
+        // de modelo sale en su aviso; aquí solo cuántos modelos hay aparcados (los nombres, en /control).
         if (down.length > 0) parts.push(`${down.length} ${down.length === 1 ? "modelo aparcado" : "modelos aparcados"}`)
-        if (last?.type === "fallback" && Date.now() - last.at < 15 * 60_000) parts.push(`→ ${last.to?.split("/").pop()}`)
         return parts.length ? `◆ ${parts.join(" · ")}` : ""
       }
       return (
