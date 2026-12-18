@@ -52,7 +52,7 @@ const DEFAULT_CHAINS: Record<string, ModelKey[]> = {
     "openrouter/nvidia/nemotron-3.5-lightning:free",
     "claude-agent/haiku",
     "google/gemini-flash-latest",
-    // Listados, no activos: "ollama/local-model", "ollama/local-code-model"
+    // Listados, no activos: "ollama/local-model", "ollama/local-code-model", "ollama/local-model-large"
   ],
   // Claude se agota por ventanas de 5 h: cae a lo mejor de Gemini y luego a la cadena normal.
   claude: [
@@ -66,8 +66,8 @@ const DEFAULT_CHAINS: Record<string, ModelKey[]> = {
 
 /** Única salida permitida para lo privado: modelos locales. */
 const PRIVATE_CHAIN: ModelKey[] = [
+  // 2026-12-18: renombrados. DeepSeek R1 queda instalado pero fuera de la cadena.
   "ollama/local-model",
-  "ollama/local-model-alt",
   "ollama/local-code-model",
 ]
 
