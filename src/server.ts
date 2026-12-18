@@ -42,8 +42,8 @@ import {
 
 /** Cadenas por defecto, de más a menos preferido. Se pueden sobrescribir con options.chains. */
 const DEFAULT_CHAINS: Record<string, ModelKey[]> = {
-  // Orden 2026-12-11 (reglas de ~/.ai-relevo/REGLAS.md y AGENTS.md):
-  // gratis de Zen → gratis de OpenRouter → Gemini de pago barato → local en local.
+  // Decisión 2026-12-14: los modelos locales (ollama) salen de la cadena automática.
+  // Quedan listados abajo solo como referencia; `private` usa PRIVATE_CHAIN, no esta cadena.
   // Ojo: la cuota gratis de Zen y la de OpenRouter son POR CUENTA (no por modelo), así que
   // si cae una, `quotaGroup` aparca todas las de su grupo y se salta a la siguiente cadena.
   default: [
@@ -52,8 +52,7 @@ const DEFAULT_CHAINS: Record<string, ModelKey[]> = {
     "openrouter/nvidia/nemotron-3.5-lightning:free",
     "claude-agent/haiku",
     "google/gemini-flash-latest",
-    "ollama/local-model",
-    "ollama/local-model-alt",
+    // Listados, no activos: "ollama/local-model", "ollama/local-code-model"
   ],
   // Claude se agota por ventanas de 5 h: cae a lo mejor de Gemini y luego a la cadena normal.
   claude: [
@@ -62,12 +61,15 @@ const DEFAULT_CHAINS: Record<string, ModelKey[]> = {
     "claude-agent/haiku",
     "opencode/deepseek-v4.1-flash-free",
     "openrouter/google/gemma-4-31b-it:free",
-    "ollama/local-model",
   ],
 }
 
 /** Única salida permitida para lo privado: modelos locales. */
-const PRIVATE_CHAIN: ModelKey[] = ["ollama/local-model", "ollama/local-model-alt"]
+const PRIVATE_CHAIN: ModelKey[] = [
+  "ollama/local-model",
+  "ollama/local-model-alt",
+  "ollama/local-code-model",
+]
 
 /** Tipos de fallo que justifican cambiar de modelo. */
 const SWITCHABLE: FailureKind[] = ["quota", "rate", "overloaded", "auth", "provider"]
@@ -131,14 +133,18 @@ function markDown(model: ModelKey, kind: FailureKind, message: string) {
   writeHealth(shared.health)
 }
 
+/** Un proyecto es privado si HANDOFF.md o AGENTS.md declaran "Privacy: private". */
 function isPrivateProject(directory: string | undefined): boolean {
   if (!directory) return false
-  try {
-    const text = readFileSync(join(directory, "HANDOFF.md"), "utf8")
-    return /^Privacy:\s*private/im.test(text)
-  } catch {
-    return false
+  for (const name of ["HANDOFF.md", "AGENTS.md"]) {
+    try {
+      const text = readFileSync(join(directory, name), "utf8")
+      if (/^\s*Privacy:\s*private/im.test(text)) return true
+    } catch {
+      // el archivo no existe: se mira el siguiente
+    }
   }
+  return false
 }
 
 export default Plugin.define({
