@@ -1,0 +1,31 @@
+name: tag
+# Crea la etiqueta de versión (v0.1, v0.1.1…) a partir del archivo VERSION. Se ejecuta en cada push a
+# main, no solo cuando cambia VERSION, para que un push forzado también quede etiquetado; si la
+# etiqueta ya existe, no hace nada.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Tag release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=$(tr -d '[:space:]' < VERSION)
+          [ -n "$V" ] || { echo "VERSION vacío"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/$V" >/dev/null; then
+            echo "La etiqueta $V ya existe" >> "$GITHUB_STEP_SUMMARY"; exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$V" -m "Versión $V de opencode-mission-control"
+          # El token solo se usa en este push; no queda guardado en el checkout
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$V"
+          echo "Etiqueta $V creada en $(git rev-parse --short HEAD)" >> "$GITHUB_STEP_SUMMARY"

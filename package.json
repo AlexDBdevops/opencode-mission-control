@@ -1,6 +1,6 @@
 {
   "name": "opencode-mission-control",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Model-failure control for OpenCode: parks failing models, switches sessions to the next healthy model and resumes the task automatically. Includes a TUI console.",
   "type": "module",
   "exports": {
@@ -26,12 +26,31 @@
     "type": "git",
     "url": "git+https://github.com/AlexDBdevops/opencode-mission-control.git"
   },
+  "homepage": "https://github.com/AlexDBdevops/opencode-mission-control#readme",
+  "bugs": {
+    "url": "https://github.com/AlexDBdevops/opencode-mission-control/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run typecheck"
+  },
   "dependencies": {
-    "@opencode/plugin": "^2.4.6"
+    "@opencode/plugin": "^2.6.3"
   },
   "peerDependencies": {
     "@opentui/core": ">=0.8.0",
     "@opentui/solid": ">=0.8.0",
     "solid-js": ">=1.9.0"
+  },
+  "devDependencies": {
+    "@opencode/theme": "^2.4.6",
+    "@opentui/core": "^0.9.17",
+    "@opentui/solid": "^0.9.17",
+    "@types/node": "^26.6.12",
+    "solid-js": "^1.9.0",
+    "typescript": "^7.0.2"
   }
 }

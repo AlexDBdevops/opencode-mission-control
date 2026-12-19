@@ -21,8 +21,11 @@ It also ships a small TUI console to see every session and every parked model.
   time window (default: 3 every 30 minutes).
 - **Shared quotas.** Free tiers are usually limited per account, not per model. When one
   `*-free` model of a provider runs out, every model of that group is parked at once.
-- **Privacy chains.** Agent `private` and projects whose `HANDOFF.md` starts with
-  `Privacy: private` can only fall back to local models.
+- **Private sessions.** Sessions of the agents listed in `privateAgents`, their subagents,
+  and sessions inside a project marked as private can only fall back to `privateChain`.
+  The marker is searched from the session's folder up to the repository root. If the
+  folder of a session is unknown, it is treated as private. In the console, `Ctrl+O` only
+  offers models from `privateChain` for private sessions.
 - **Optional session guard.** A cap on how many main sessions may run at the same time
   (disabled by default).
 - **TUI console.** `/control` (or `<leader>p`) lists running, failed, parked and idle
@@ -32,71 +35,54 @@ It also ships a small TUI console to see every session and every parked model.
 
 ## Install
 
-Local plugin directory (recommended while developing):
+Local plugin directory:
 
 ```text
 <global-config>/plugins/mission-control/        # ~/.config/opencode/plugins/mission-control
 ```
 
-OpenCode discovers it automatically. A published package can be loaded from
-`opencode.json(c)`:
-
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": [
-    {
-      "package": "opencode-mission-control",
-      "options": {
-        "autoSwitch": true,
-        "resume": true
-      }
-    }
-  ]
-}
-```
-
-The TUI part is loaded by the client automatically; no entry is needed in `cli.json`.
+OpenCode discovers it automatically, and the TUI part is loaded by the client.
 
 ## Configuration
 
-All options are optional and are read from `ctx.options` during setup.
+The plugin ships **without any model list**: until you configure a chain it only records
+failures and parks models. Settings are merged in this order (later wins):
 
-| Option              | Type                        | Default | Meaning                                                                 |
-| ------------------- | --------------------------- | ------- | ----------------------------------------------------------------------- |
-| `autoSwitch`        | boolean                     | `true`  | Switch the session to the next healthy model when the current one fails. |
-| `resume`            | boolean                     | `true`  | Send a "continue" prompt after switching.                               |
-| `maxRunning`        | number                      | `0`     | Maximum main sessions running at once. `0` disables the cap.             |
-| `maxAutoPerWindow`  | number                      | `3`     | Automatic switches allowed per session and window.                      |
-| `windowMinutes`     | number                      | `30`    | Length of that window in minutes.                                       |
-| `chains`            | `Record<string, string[]>`  | see below | Fallback chains keyed by agent (`default`, `claude`, ...).            |
+1. built-in defaults (below);
+2. a local file, `~/.config/opencode/mission-control.json`, which is never part of the
+   repository (keep your own models and privacy rules there);
+3. the plugin `options`, when it is loaded as a package.
 
-Default chains:
+| Option             | Type                       | Default                         | Meaning                                                                  |
+| ------------------ | -------------------------- | ------------------------------- | ------------------------------------------------------------------------ |
+| `chains`           | `Record<string, string[]>` | `{}`                            | Fallback chains keyed by agent; `default` applies to every other agent.  |
+| `privateChain`     | `string[]`                 | `[]`                            | The only models private sessions may switch to. Empty: they never switch. |
+| `privateAgents`    | `string[]`                 | `[]`                            | Agents whose sessions (and subagents) are private.                      |
+| `privacyMarker`    | `string` (regex)           | `^\s*Privacy:\s*private\b`     | Line that marks a project as private (case-insensitive, multiline).      |
+| `privacyFiles`     | `string[]`                 | `["AGENTS.md"]`                 | Files searched for the marker.                                           |
+| `autoSwitch`       | boolean                    | `true`                          | Switch the session to the next healthy model when the current one fails. |
+| `resume`           | boolean                    | `true`                          | Send a "continue" prompt after switching.                                |
+| `maxRunning`       | number                     | `0`                             | Maximum main sessions running at once. `0` disables the cap.             |
+| `maxAutoPerWindow` | number                     | `3`                             | Automatic switches allowed per session and window.                       |
+| `windowMinutes`    | number                     | `30`                            | Length of that window in minutes.                                        |
+
+Example `~/.config/opencode/mission-control.json`:
 
 ```jsonc
 {
-  "default": [
-    "opencode/deepseek-v4.1-flash-free",
-    "openrouter/google/gemma-4-31b-it:free",
-    "openrouter/nvidia/nemotron-3.5-lightning:free",
-    "google/gemini-flash-lite-latest",
-    "google/gemini-flash-latest",
-    "ollama/local-model",
-    "ollama/local-model-alt"
-  ],
-  "claude": [
-    "claude-agent/sonnet",
-    "google/gemini-flash-latest",
-    "google/gemini-flash-lite-latest",
-    "opencode/deepseek-v4.1-flash-free",
-    "openrouter/google/gemma-4-31b-it:free",
-    "ollama/local-model"
-  ]
+  "chains": {
+    "default": ["provider-a/fast-model", "provider-b/free-model:free", "provider-c/backup-model"],
+    "build": ["provider-c/strong-model", "provider-a/fast-model"]
+  },
+  "privateChain": ["local/your-local-model"],
+  "privateAgents": ["private"],
+  "privacyFiles": ["AGENTS.md"]
 }
 ```
 
-Model keys use the `providerID/modelID` format shown by `opencode models`. Override the chain
-to match the providers you actually have configured.
+Model keys use the `providerID/modelID` format shown by `opencode models`. Free tiers of
+OpenCode Zen (`opencode/*-free`) and OpenRouter (`*:free`) are treated as one shared quota
+each, so when one runs out the whole group is parked.
 
 ## State and logs
 
@@ -109,18 +95,23 @@ restarts and can be read by hand:
 ~/.local/share/opencode/mission-control/locks/         # cross-process event claims
 ```
 
+The folder is created with `0700` and the files with `0600`. Anything that looks like a
+credential is removed from provider error messages before they are written. The event log
+is trimmed to its last 2000 lines when it grows past 1 MB.
+
 Event types: `failure`, `fallback`, `fallback-skipped`, `recovered`, `manual`, `blocked`.
 
 ## Privacy notes
 
 The plugin never sends data anywhere. It only inspects provider errors and writes local
-JSON files. The privacy rule is implemented by reading the project's `HANDOFF.md` and
-restricting the fallback chain to local models when it contains `Privacy: private`.
+files. Private sessions are restricted to `privateChain`; nothing in the code names a
+model, so the restriction is exactly what you configure.
 
 ## Development
 
 ```sh
 npm install
+npm run typecheck
 ```
 
 OpenCode resolves `@opencode/plugin` at runtime for discovered plugins, so no build step is

@@ -3,7 +3,18 @@
 // Además, una línea de resumen al pie del prompt y de la portada.
 import { Plugin } from "@opencode/plugin/tui"
 import { createSignal, Show } from "solid-js"
-import { type Health, type LogEvent, fmtDuration, readEvents, readHealth, splitKey, writeHealth, appendEvent } from "./shared"
+import {
+  type Health,
+  type LogEvent,
+  appendEvent,
+  fmtDuration,
+  isPrivateDirectory,
+  loadConfig,
+  readEvents,
+  readHealth,
+  splitKey,
+  writeHealth,
+} from "./shared"
 
 const REFRESH_MS = 2000
 const IDLE_WINDOW_MS = 3 * 60 * 60_000
@@ -52,6 +63,7 @@ const KIND_LABEL: Record<string, string> = {
 export default Plugin.define({
   id: "mission-control",
   setup(context) {
+    const config = loadConfig(((context as any).options ?? {}) as any)
     const [health, setHealth] = createSignal<Health>(readHealth())
     const [events, setEvents] = createSignal<LogEvent[]>(readEvents(30))
     const [hasToasts, setHasToasts] = createSignal(false)
@@ -119,11 +131,35 @@ export default Plugin.define({
       context.ui.toast.show({ message: `${key} vuelve a estar disponible`, variant: "success" })
     }
 
+    // Misma regla que el servidor: agente privado, proyecto con el marcador o antecesora privada.
+    const isPrivateSession = (sessionID: string): boolean => {
+      const all = sessions()
+      let current = all.find((item) => item.id === sessionID)
+      for (let depth = 0; current && depth < 16; depth++) {
+        if (config.privateAgents.includes(current.agent)) return true
+        const directory = current.location?.directory ?? current.directory
+        if (directory && isPrivateDirectory(directory, config)) return true
+        const parent = current.parentID ?? current.parentId
+        if (!parent) return !directory
+        current = all.find((item) => item.id === parent)
+        if (!current) return true
+      }
+      return false
+    }
+
     const switchModel = async (sessionID: string) => {
-      const models = (context.data.location.model.list(context.location ?? context.data.location.default()) ?? []) as any[]
+      const all = (context.data.location.model.list(context.location ?? context.data.location.default()) ?? []) as any[]
+      // En una sesión privada solo se ofrecen los modelos de la cadena privada: con un Enter
+      // equivocado el contexto privado no debe poder salir a un proveedor externo.
+      const privateOnly = isPrivateSession(sessionID)
+      const models = privateOnly ? all.filter((model) => config.privateChain.includes(`${model.providerID}/${model.id}`)) : all
+      if (privateOnly && models.length === 0) {
+        context.ui.toast.show({ message: "Sesión privada: no hay modelos privados configurados para cambiar", variant: "error" })
+        return
+      }
       const now = Date.now()
       const picked = await context.ui.dialog.select({
-        title: "Cambiar el modelo de la sesión",
+        title: privateOnly ? "Cambiar el modelo de la sesión (privada: solo modelos privados)" : "Cambiar el modelo de la sesión",
         options: models.map((model) => {
           const key = `${model.providerID}/${model.id}`
           const entry = health()[key]
@@ -132,7 +168,7 @@ export default Plugin.define({
             title: key,
             value: key,
             description: down ? `caído (${KIND_LABEL[entry.kind]}) ${fmtDuration(entry.downUntil - now)} más` : model.name,
-            category: down ? "Caídos" : key.endsWith(":free") || key.includes("-free") ? "Gratis" : key.startsWith("ollama/") ? "Local" : "Disponibles",
+            category: down ? "Caídos" : key.endsWith(":free") || key.includes("-free") ? "Gratis" : config.privateChain.includes(key) ? "Privados" : "Disponibles",
           }
         }),
       })
