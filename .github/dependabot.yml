@@ -4,6 +4,10 @@ updates:
     directory: /
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    ignore:
+      # OpenCode y @opentui/solid usan solid-js 1.x en tiempo de ejecución: la 2.x no se puede instalar
+      - dependency-name: solid-js
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
