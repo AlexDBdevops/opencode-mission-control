@@ -38,7 +38,7 @@
     "prepublishOnly": "npm run typecheck"
   },
   "dependencies": {
-    "@opencode/plugin": "^2.6.3"
+    "@opencode/plugin": "^2.6.7"
   },
   "peerDependencies": {
     "@opentui/core": ">=0.8.0",
